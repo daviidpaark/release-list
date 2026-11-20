@@ -581,7 +581,7 @@ async function fetchSavedAlbumUris() {
       while (offset < total) {
         const res = await Spicetify.Platform.LibraryAPI.getContents({
           filters: ["0"], // Saved albums in library
-          sortOrder: "RECENTLY_ADDED",
+          sortOrder: "1",
           limit,
           offset,
         });
