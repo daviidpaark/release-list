@@ -2241,13 +2241,14 @@ function ReleaseListApp() {
   // Upcoming releases, soonest first; the in-library filter hides them since they cannot be saved yet
   const upcomingReleases = useMemo(() => {
     if (onlySaved) return [];
-    const todayStart = new Date().setHours(0, 0, 0, 0);
+    const tomorrowStart = new Date().setHours(24, 0, 0, 0);
+    const releasedUris = new Set(releases.map((r) => r.uri));
     const searchMatcher = createSearchMatcher(debouncedSearchQuery);
     return preReleases
-      .filter((r) => !r.time || r.time >= todayStart)
+      .filter((r) => (!r.time || r.time >= tomorrowStart) && !releasedUris.has(r.uri))
       .filter((r) => !debouncedSearchQuery.trim() || searchMatcher(r.title) || searchMatcher(r.artist?.name))
       .sort((a, b) => (a.time || Infinity) - (b.time || Infinity));
-  }, [preReleases, onlySaved, debouncedSearchQuery]);
+  }, [preReleases, releases, onlySaved, debouncedSearchQuery]);
 
   const visibleItemCount = Math.min(visibleCount, filteredReleases.length);
 
