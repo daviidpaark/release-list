@@ -7,31 +7,31 @@ Companion to [Random Library](https://github.com/daviidpaark/random-library); bo
 ## Features
 
 - **Grouping Modes**
-  - **Day-by-Day Timeline** (default): Releases grouped into daily sections (*Today*, *Yesterday*, day of week, or calendar date).
-  - **Day-by-Day with Type Subgroups**: Daily sections split into *Albums*, *EPs*, and *Singles*.
+  - **Day-by-Day Timeline** (default): Releases grouped into daily sections (*Today*, *Yesterday*, day of week, or calendar date), with how many albums, EPs and singles each has.
+  - **Day, split by type**: Daily sections split into *Albums*, *EPs*, and *Singles*.
   - **By Release Type**: *Albums* first, then *EPs*, then *Singles*, each sorted chronologically.
-  - Order releases within groups by *Artist Name (A–Z)*, *Album Type → Artist Name*, or *Chronological*.
+  - Albums come before EPs, and singles follow as compact rows. Within a group, order by artist or release date.
 - **Filters and Search**
-  - Toggle **Albums**, **EPs**, and **Singles** on the filter bar, or set default types in Settings.
+  - Toggle **Albums**, **EPs**, and **Singles** on the filter bar, which shows how many of each there are. Your choices are remembered.
   - Spotify groups EPs with singles, so a single with 4 or more tracks is classified as an EP.
   - Search by release title or artist name.
-  - Range chips: *7 Days*, *14 Days*, *30 Days*, *60 Days*, *90 Days*, *All Time*, or a custom date range.
+  - Range: the last *7*, *14*, *30*, *60* or *90 days*, *All time*, or custom dates. When a range is empty, a button widens it to the next one with releases.
   - Sort by *Newest First* or *Oldest First*.
 - **Library Status**
-  - `✓` badge on cards for releases saved in your library.
-  - Click the badge to save or remove a release from your library.
-  - **`✓ In Library`** filter chip to show only saved releases.
+  - A `+` on hover saves a release to your library, and a `✓` marks the saved ones.
+  - Clicking the ✓ asks before removing the release.
+  - **`In Library`** filter chip to show only saved releases.
 - **Cards and Artwork**
   - Hover to reveal a green play button that starts playback immediately.
   - Click a card or title to open the album page; click an artist name to open the artist page.
-  - Custom colors for **Albums**, **EPs**, and **Singles** badges, with a color picker, `#RRGGBB` input, and reset button.
-  - The grid scales from ultra-wide displays down to compact split-screen windows.
+  - A colored dot marks **Albums**, **EPs**, and **Singles**, with a color picker, `#RRGGBB` input, and reset button for each.
+  - Cards, names and buttons work with the keyboard, colors follow your Spicetify theme, and the grid scales from ultra-wide displays down to compact split-screen windows.
 
 ## How It Works
 
 - Catalog data is cached locally in IndexedDB (`ReleaseListDB`), so opening the app loads cached results without network requests.
-- New releases are fetched only when you press **Refresh** or trigger a resync from Settings.
-- **Refresh** sends one request per followed artist and only pages a full discography when that artist's release count has changed. **Force Full Resync** pages every discography again.
+- New releases are fetched only when you press **Refresh** or trigger a resync from Settings. A line under the header shows the progress, and a message at the end says how many releases are new.
+- **Refresh** sends one request per followed artist and only pages a full discography when that artist's release count has changed. **Full resync** pages every discography again.
 - Releases from artists you no longer follow are removed on the next sync.
 - The first **Refresh** each day (and every full resync) also checks each followed artist for an upcoming (pre-save) release. These show in a collapsible **Coming Soon** section above the feed; clicking one opens Spotify's countdown page, where you can pre-save it.
 - Sync runs with at most **3 concurrent requests** and an **80ms delay** between requests to avoid HTTP `429 Too Many Requests` errors.
@@ -41,11 +41,13 @@ Companion to [Random Library](https://github.com/daviidpaark/random-library); bo
 
 ## Settings
 
-Click **⚙ Settings** in the top bar:
+Click the gear in the top bar:
 
-- **General**: Default filter range, sort order, sync history depth, and an optional Web Sync address. With the address of a [Spicetify Library](https://github.com/daviidpaark/spicetify-library) container set, **Sync to Web Now** and **Refresh** push the release catalog to it so you can browse it from a phone. On another computer with the same address, Release List loads that catalog whenever it is newer than its own instead of syncing again; the public read-only address works for loading. With the read-only address, **Refresh** loads the server's catalog instead of syncing from Spotify, and **Sync to Web Now** is hidden.
-- **Grouping & Release Types**: Grouping mode, order within groups, default release types, and release type colors.
-- **Cache & Storage**: Cached release and artist counts, last sync time, last sync run statistics (duration, requests, changed artists, failures and their reasons, rate-limit pauses), manual resync, and cache wipe.
+- **Feed**: Grouping mode and order within groups.
+- **Colors**: Release type colors.
+- **Web Sync**: An optional Web Sync address. With the address of a [Spicetify Library](https://github.com/daviidpaark/spicetify-library) container set, **Sync now** and **Refresh** push the release catalog to it so you can browse it from a phone. On another computer with the same address, Release List loads that catalog whenever it is newer than its own instead of syncing again; the public read-only address works for loading. With the read-only address, **Refresh** loads the server's catalog instead of syncing from Spotify, and **Sync to Web Now** is hidden.
+- **Sync**: Catalog depth, full resync, and last sync details (duration, requests, changed artists, failures and their reasons, rate-limit pauses).
+- **Storage**: Cached release and artist counts, and clearing the catalog.
 
 ## Requirements
 
