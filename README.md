@@ -10,7 +10,7 @@ Companion to [Random Library](https://github.com/daviidpaark/random-library); bo
   - **Day-by-Day Timeline** (default): Releases grouped into daily sections (*Today*, *Yesterday*, day of week, or calendar date), with how many albums, EPs and singles each has.
   - **Day, split by type**: Daily sections split into *Albums*, *EPs*, and *Singles*.
   - **By Release Type**: *Albums* first, then *EPs*, then *Singles*, each sorted chronologically.
-  - Albums come before EPs, and singles follow as compact rows. Within a group, order by artist or release date.
+  - Albums come before EPs, and singles follow as compact rows. Within a day, order by artist or release date; grouping by type keeps each type in date order.
 - **Filters and Search**
   - Toggle **Albums**, **EPs**, and **Singles** on the filter bar, which shows how many of each there are. Your choices are remembered.
   - Spotify groups EPs with singles, so a single with 4 or more tracks is classified as an EP.
@@ -43,7 +43,7 @@ Companion to [Random Library](https://github.com/daviidpaark/random-library); bo
 
 Click the gear in the top bar:
 
-- **Feed**: Grouping mode and order within groups.
+- **Feed**: Grouping mode and order within a day.
 - **Colors**: Release type colors.
 - **Web Sync**: An optional Web Sync address. With the address of a [Spicetify Library](https://github.com/daviidpaark/spicetify-library) container set, **Sync now** and **Refresh** push the release catalog to it so you can browse it from a phone. On another computer with the same address, Release List loads that catalog whenever it is newer than its own instead of syncing again; the public read-only address works for loading. With the read-only address, **Refresh** loads the server's catalog instead of syncing from Spotify, and **Sync to Web Now** is hidden.
 - **Sync**: Catalog depth, full resync, and last sync details (duration, requests, changed artists, failures and their reasons, rate-limit pauses).

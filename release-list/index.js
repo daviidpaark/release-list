@@ -2229,7 +2229,7 @@ function ReleaseListApp() {
         .join(" · ");
     const sectionOf = (id, title, items, summary) => {
       // Albums come first, then EPs; singles follow as compact rows
-      const sorted = [...items].sort((a, b) => byType(a, b) || (order === "time" ? 0 : byArtist(a, b)));
+      const sorted = [...items].sort((a, b) => byType(a, b) || (mode !== "date" || order === "time" ? 0 : byArtist(a, b)));
       const subgroups =
         mode === "date_type"
           ? RELEASE_TYPES.map((type) => ({ type, items: sorted.filter((r) => r.type === type) }))
@@ -2466,15 +2466,15 @@ function ReleaseListApp() {
       h(
         "label",
         { key: "order", className: "rl-field" },
-        "Order within a group",
+        "Order within a day",
         h(Select, {
           wide: true,
           value: settings.releasesOrder || "artist",
-          label: "Order within a group",
+          label: "Order within a day",
           onChange: (releasesOrder) => updateSettings({ releasesOrder }),
           options: [["artist", "Artist A–Z"], ["album-group", "Type, then artist A–Z"], ["time", "Release date"]],
         }),
-        h("p", { className: "rl-hint" }, "Albums always come before EPs, and singles last.")
+        h("p", { className: "rl-hint" }, "Albums always come before EPs, and singles last. Grouping by type keeps each type in date order.")
       ),
       h("p", { key: "hint", className: "rl-hint" }, "The range, sort and types on the filter bar are remembered."),
     ];
