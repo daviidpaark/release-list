@@ -508,20 +508,34 @@ function scrollParent(el) {
 // short to push the end away would otherwise never trigger the next one.
 function useLoadMore(visibleCount, total, loadMore) {
   const sentinelRef = useRef(null);
+  const rootRef = useRef(null);
+  const observerRef = useRef(null);
   const loadMoreRef = useRef(loadMore);
   loadMoreRef.current = loadMore;
   useEffect(() => {
     const el = sentinelRef.current;
-    if (!el || visibleCount >= total) return;
+    if (!el) return;
+    if (!rootRef.current?.isConnected) rootRef.current = scrollParent(el);
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries[0].isIntersecting) loadMoreRef.current();
       },
-      { root: scrollParent(el), rootMargin: "2000px" }
+      { root: rootRef.current, rootMargin: "2000px" }
     );
+    observerRef.current = observer;
+    return () => {
+      observer.disconnect();
+      observerRef.current = null;
+    };
+  }, [total === 0]);
+  useEffect(() => {
+    const el = sentinelRef.current;
+    const observer = observerRef.current;
+    if (!el || !observer || visibleCount >= total) return;
+    observer.unobserve(el);
     observer.observe(el);
-    return () => observer.disconnect();
-  });
+    return () => observer.unobserve(el);
+  }, [visibleCount, total]);
   return sentinelRef;
 }
 // ---------------------------------------------------------------------------
@@ -968,12 +982,20 @@ async function pullCatalogFromWeb(canApply = () => true) {
   const baseUrl = getWebSyncUrl();
   if (!baseUrl) return null;
   try {
+    const local = inMemoryCatalog;
+    const localTime = Math.max(local?.serverSyncedAt || 0, local?.timestamp || 0);
+    if (localTime > 0) {
+      const metaRes = await fetch(`${baseUrl}/api/meta`);
+      if (metaRes.ok) {
+        const meta = await metaRes.json();
+        const remoteAt = Date.parse(meta?.releases?.syncedAt) || 0;
+        if (remoteAt <= localTime) return null;
+      }
+    }
     const res = await fetch(`${baseUrl}/api/sync/releases`);
     if (!res.ok) return null;
     const snapshot = await res.json();
     const syncedAt = Date.parse(snapshot?.syncedAt) || 0;
-    const local = inMemoryCatalog;
-    const localTime = Math.max(local?.serverSyncedAt || 0, local?.timestamp || 0);
     if (!Array.isArray(snapshot.items) || !snapshot.items.length || syncedAt <= localTime) return null;
 
     const fromWeb = (r, extra = {}) => {
@@ -1039,6 +1061,7 @@ const FULL_DATE_FORMAT = new Intl.DateTimeFormat("en-US", {
 });
 const WEEKDAY_FORMAT = new Intl.DateTimeFormat("en-US", { weekday: "long" });
 const SHORT_DAY_FORMAT = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
+const COLLATOR = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
 
 function formatDate(dateObj) {
   return FULL_DATE_FORMAT.format(dateObj);
@@ -1740,8 +1763,8 @@ function ReleaseListApp() {
   };
 
   const applyCatalog = (catalog) => {
-    setReleases(catalog.items);
-    setPreReleases(catalog.preReleases || []);
+    setReleases((prev) => (prev === catalog.items ? prev : catalog.items));
+    setPreReleases((prev) => (prev === (catalog.preReleases || []) ? prev : catalog.preReleases || []));
     setCacheMeta({
       timestamp: catalog.timestamp,
       artistCount: catalog.artistCount || 0,
@@ -1757,26 +1780,29 @@ function ReleaseListApp() {
     if (!forceRefresh) {
       const cached = await getCachedCatalog();
       if (cached && Array.isArray(cached.items) && cached.items.length > 0) {
-        // Heal cached items: old UTC midnight timestamps, and EPs cached as singles
-        let wasHealed = false;
-        const healedItems = cached.items.map((item) => {
-          let healed = item;
-          if (item?.dateStr) {
-            const { time } = parseReleaseDate(item.dateStr);
-            if (time > 0 && time !== item.time) healed = { ...healed, time };
-          }
-          if (item?.type === "single" && item.trackCount >= EP_MIN_TRACKS) healed = { ...healed, type: "ep" };
-          if (healed !== item) wasHealed = true;
-          return healed;
-        });
+        if (!cached._healed) {
+          // Heal cached items: old UTC midnight timestamps, and EPs cached as singles
+          let wasHealed = false;
+          const healedItems = cached.items.map((item) => {
+            let healed = item;
+            if (item?.dateStr) {
+              const { time } = parseReleaseDate(item.dateStr);
+              if (time > 0 && time !== item.time) healed = { ...healed, time };
+            }
+            if (item?.type === "single" && item.trackCount >= EP_MIN_TRACKS) healed = { ...healed, type: "ep" };
+            if (healed !== item) wasHealed = true;
+            return healed;
+          });
 
-        if (wasHealed) {
-          healedItems.sort((a, b) => b.time - a.time);
-          cached.items = healedItems;
-          saveCachedCatalog(cached).catch(() => {});
+          if (wasHealed) {
+            healedItems.sort((a, b) => b.time - a.time);
+            cached.items = healedItems;
+            saveCachedCatalog(cached).catch(() => {});
+          }
+          cached._healed = true;
         }
 
-        applyCatalog({ ...cached, items: healedItems });
+        applyCatalog(cached);
         setLoading(false);
         // Another device may have synced since; its catalog replaces this one when newer
         pullCatalogFromWeb(() => !isSyncingRef.current).then((pulled) => pulled && applyCatalog(pulled));
@@ -1835,7 +1861,15 @@ function ReleaseListApp() {
         return;
       }
 
-      setSyncProgress({ current: 0, total: artists.length });
+      let lastProgressAt = 0;
+      const reportProgress = (next) => {
+        const now = Date.now();
+        if (next.current === 0 || next.current >= next.total || now - lastProgressAt >= 150) {
+          lastProgressAt = now;
+          setSyncProgress(next);
+        }
+      };
+      reportProgress({ current: 0, total: artists.length });
 
       // Window cutoff (default 180 days / 6 months; 0 = All Time complete discographies)
       const windowDays = overrideSyncWindow !== null ? overrideSyncWindow : (settings.syncWindowDays ?? 180);
@@ -1908,7 +1942,7 @@ function ReleaseListApp() {
           return mapped;
         },
         (done, total) => {
-          setSyncProgress({ current: done, total });
+          reportProgress({ current: done, total });
         },
         80,
         () => abortSyncRef.current
@@ -1931,7 +1965,7 @@ function ReleaseListApp() {
         const pausesBefore = rateLimitPauses;
         const preStats = { requests: 0, found: 0, fieldSeen: 0, failed: 0, failReasons: [], sample: "" };
         const preFailures = new Map();
-        setSyncProgress({ current: 0, total: artists.length, phase: "Checking upcoming releases" });
+        reportProgress({ current: 0, total: artists.length, phase: "Checking upcoming releases" });
         const preResults = await runConcurrentPool(
           artists,
           3,
@@ -1951,7 +1985,7 @@ function ReleaseListApp() {
             if (result.release) preStats.found++;
             return result.release;
           },
-          (done, total) => setSyncProgress({ current: done, total, phase: "Checking upcoming releases" }),
+          (done, total) => reportProgress({ current: done, total, phase: "Checking upcoming releases" }),
           80,
           () => abortSyncRef.current
         );
@@ -2077,8 +2111,11 @@ function ReleaseListApp() {
       try {
         const freshUris = await fetchSavedAlbumUris();
         if (isMounted && freshUris && freshUris.size > 0) {
-          setSavedAlbumUris(freshUris);
-          await saveCachedSavedAlbumUris(freshUris);
+          setSavedAlbumUris((prev) => {
+            if (prev.size === freshUris.size && [...freshUris].every((uri) => prev.has(uri))) return prev;
+            saveCachedSavedAlbumUris(freshUris);
+            return freshUris;
+          });
         }
       } catch (err) {
         console.warn("[ReleaseList] Background library fetch error:", err);
@@ -2138,25 +2175,32 @@ function ReleaseListApp() {
     }
   }, []);
 
+  const customBounds = useMemo(
+    () => ({
+      start: customStartDate ? parseReleaseDate(customStartDate).time - 12 * 3600 * 1000 : -Infinity,
+      end: customEndDate ? parseReleaseDate(customEndDate).time + 12 * 3600 * 1000 : Infinity,
+    }),
+    [customStartDate, customEndDate]
+  );
+
   const rangeMatches = useCallback(
     (release, days, now = Date.now()) => {
       if (days > 0) return release.time >= now - days * DAY_MS;
       if (days === 0) return true;
-      const start = customStartDate ? parseReleaseDate(customStartDate).time - 12 * 3600 * 1000 : -Infinity;
-      const end = customEndDate ? parseReleaseDate(customEndDate).time + 12 * 3600 * 1000 : Infinity;
-      return release.time >= start && release.time <= end;
+      return release.time >= customBounds.start && release.time <= customBounds.end;
     },
-    [customStartDate, customEndDate]
+    [customBounds]
   );
 
   // Releases that match the search and library filters, in any range and of any type
+  const activeSavedUris = onlySaved ? savedAlbumUris : null;
   const searchedReleases = useMemo(() => {
     const matches = createSearchMatcher(debouncedSearchQuery);
     const searching = debouncedSearchQuery.trim() !== "";
     return releases.filter(
-      (r) => isReleaseType(r.type) && (!onlySaved || savedAlbumUris.has(r.uri)) && (!searching || matches(r.title) || matches(r.artist?.name))
+      (r) => isReleaseType(r.type) && (!activeSavedUris || activeSavedUris.has(r.uri)) && (!searching || matches(r.title) || matches(r.artist?.name))
     );
-  }, [releases, onlySaved, savedAlbumUris, debouncedSearchQuery]);
+  }, [releases, activeSavedUris, debouncedSearchQuery]);
 
   const rangedReleases = useMemo(() => {
     const now = Date.now();
@@ -2174,17 +2218,18 @@ function ReleaseListApp() {
     return rangedReleases.filter((r) => activeTypes.includes(r.type)).sort((a, b) => direction * (a.time - b.time));
   }, [rangedReleases, activeTypes, sortOrder]);
 
+  const releasedUris = useMemo(() => new Set(releases.map((r) => r.uri)), [releases]);
+
   // Upcoming releases, soonest first; the in-library filter hides them since they cannot be saved yet
   const upcomingReleases = useMemo(() => {
     if (onlySaved) return [];
     const tomorrowStart = new Date().setHours(24, 0, 0, 0);
-    const releasedUris = new Set(releases.map((r) => r.uri));
     const searchMatcher = createSearchMatcher(debouncedSearchQuery);
     return preReleases
       .filter((r) => (!r.time || r.time >= tomorrowStart) && !releasedUris.has(r.uri))
       .filter((r) => !debouncedSearchQuery.trim() || searchMatcher(r.title) || searchMatcher(r.artist?.name))
       .sort((a, b) => (a.time || Infinity) - (b.time || Infinity));
-  }, [preReleases, releases, onlySaved, debouncedSearchQuery]);
+  }, [preReleases, releasedUris, onlySaved, debouncedSearchQuery]);
 
   const visibleItemCount = Math.min(visibleCount, filteredReleases.length);
 
@@ -2220,7 +2265,7 @@ function ReleaseListApp() {
     const mode = settings.groupBy || "date";
     const order = settings.releasesOrder || "artist";
 
-    const byArtist = (a, b) => (a.artist?.name || "").localeCompare(b.artist?.name || "");
+    const byArtist = (a, b) => COLLATOR.compare(a.artist?.name || "", b.artist?.name || "");
     const byType = (a, b) => (TYPE_ORDER_INDEX[a.type] ?? 99) - (TYPE_ORDER_INDEX[b.type] ?? 99);
     const countTypes = (items) =>
       RELEASE_TYPES.map((type) => [items.filter((r) => r.type === type).length, type])
@@ -2229,7 +2274,7 @@ function ReleaseListApp() {
         .join(" · ");
     const sectionOf = (id, title, items, summary) => {
       // Albums come first, then EPs; singles follow as compact rows
-      const sorted = [...items].sort((a, b) => byType(a, b) || (mode !== "date" || order === "time" ? 0 : byArtist(a, b)));
+      const sorted = mode === "type" ? items : [...items].sort((a, b) => byType(a, b) || (mode !== "date" || order === "time" ? 0 : byArtist(a, b)));
       const subgroups =
         mode === "date_type"
           ? RELEASE_TYPES.map((type) => ({ type, items: sorted.filter((r) => r.type === type) }))
