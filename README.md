@@ -45,7 +45,7 @@ Click the gear in the top bar:
 
 - **Feed**: Grouping mode and order within a day.
 - **Colors**: Release type colors.
-- **Web Sync**: An optional Web Sync address. With the address of a [Spicetify Library](https://github.com/daviidpaark/spicetify-library) container set, **Sync now** and **Refresh** push the release catalog to it so you can browse it from a phone. On another computer with the same address, Release List loads that catalog whenever it is newer than its own instead of syncing again; the public read-only address works for loading. With the read-only address, **Refresh** loads the server's catalog instead of syncing from Spotify, and **Sync to Web Now** is hidden.
+- **Web Sync**: An optional Web Sync address. With the address of a [Streaming Library](https://github.com/daviidpaark/streaming-library) container set, **Sync now** and **Refresh** push the release catalog to it so you can browse it from a phone. On another computer with the same address, Release List loads that catalog whenever it is newer than its own instead of syncing again; the public read-only address works for loading. With the read-only address, **Refresh** loads the server's catalog instead of syncing from Spotify, and **Sync to Web Now** is hidden.
 - **Sync**: Catalog depth, full resync, and last sync details (duration, requests, changed artists, failures and their reasons, rate-limit pauses).
 - **Storage**: Cached release and artist counts, and clearing the catalog.
 
