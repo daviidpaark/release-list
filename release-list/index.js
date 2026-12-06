@@ -945,6 +945,7 @@ async function pushReleasesToWeb(releases, settings, notify = false) {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
+        provider: "spotify",
         items,
         settings: {
           groupColors: settings?.groupColors,
