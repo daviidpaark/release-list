@@ -796,7 +796,7 @@ async function fetchSavedAlbumUris() {
     if (Spicetify.Platform?.LibraryAPI?.getContents) {
       let offset = 0;
       let total = Infinity;
-      const limit = 50;
+      const limit = 50000;
       while (offset < total) {
         const res = await Spicetify.Platform.LibraryAPI.getContents({
           filters: ["0"], // Saved albums in library
