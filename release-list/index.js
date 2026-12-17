@@ -76,7 +76,37 @@ const SHARED_STYLE = `
   .rl-select { padding: 0 10px; border-radius: 500px; cursor: pointer; }
   .rl-input { width: 100%; padding: 0 12px; border-radius: 6px; }
   .rl-select.wide { width: 100%; border-radius: 6px; }
+  .rl-hidden-list { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+  .rl-hidden-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--rl-line); }
+  .rl-hidden-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+  .rl-hidden-name small { color: var(--rl-sub); font-weight: 400; }
+  .rl-hidden-list .rl-btn { min-height: 28px; padding: 0 12px; font-size: 12px; flex: none; }
   .rl-input.date { width: auto; border-radius: 500px; }
+  .rl-range { position: relative; }
+  .rl-range-button span { font-size: 11px; opacity: 0.7; }
+  .rl-range-panel { position: absolute; top: calc(100% + 6px); left: 0; z-index: 50; width: 380px; max-width: calc(100vw - 32px); border-radius: 10px; overflow: hidden;
+    background: var(--spice-card, #282828); border: 1px solid var(--rl-line); box-shadow: 0 16px 40px rgba(0, 0, 0, 0.7); }
+  .rl-range-modes button { display: flex; align-items: center; gap: 14px; width: 100%; padding: 10px 16px; border: none; border-bottom: 1px solid var(--rl-line); background: transparent;
+    color: var(--rl-text); text-align: left; cursor: pointer; }
+  .rl-range-modes button:hover { background: var(--rl-tint); }
+  .rl-range-modes strong { display: block; font-size: 14px; font-weight: 600; }
+  .rl-range-modes small { display: block; margin-top: 2px; color: var(--rl-sub); font-size: 11px; }
+  .rl-range-dot { flex: none; width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--rl-sub); }
+  .rl-range-modes [aria-checked="true"] .rl-range-dot { border: 5px solid var(--rl-text); }
+  .rl-range-presets, .rl-range-dates { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 14px 16px; }
+  .rl-range-hint { margin: 0; padding: 12px 16px 8px; color: var(--rl-sub); font-size: 12px; }
+  .rl-range-grid { max-height: 232px; margin: 0 8px; overflow-y: auto; border: 1px solid var(--rl-line); border-radius: 6px; }
+  .rl-range-row { display: grid; grid-template-columns: 52px repeat(10, 1fr); }
+  .rl-range-row + .rl-range-row { border-top: 1px solid var(--rl-line); }
+  .rl-range-row > * { min-height: 28px; padding: 0; border: none; border-left: 1px solid var(--rl-line); background: transparent; color: var(--rl-text); font-size: 12px; }
+  .rl-range-row > :first-child { border-left: none; }
+  .rl-range-row button { cursor: pointer; }
+  .rl-range-row button:hover:not(:disabled) { background: var(--rl-tint-strong); }
+  .rl-range-row button.none { color: var(--rl-sub); opacity: 0.45; }
+  .rl-range-row button.on, .rl-range-row button.on:hover { background: var(--rl-text); color: var(--spice-main, #121212); opacity: 1; }
+  .rl-range-decade { color: var(--rl-sub) !important; font-weight: 700; }
+  .rl-range-decade:disabled { cursor: default; }
+  .rl-range-foot { display: flex; justify-content: center; padding: 12px; }
 
   .rl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 20px; }
   @media (min-width: 2200px) { .rl-grid { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 28px; } }
@@ -538,6 +568,445 @@ function useLoadMore(visibleCount, total, loadMore) {
   }, [visibleCount, total]);
   return sentinelRef;
 }
+// Release date ranges: a number is the last N days (0 is all time, -1 is custom dates), a name is a calendar period,
+// and "y:2019", "y:2010s" or "y:1984-2016" is a year, a decade or a span of years
+const DATE_RANGES = [
+  [0, "All time"],
+  [7, "Last 7 days"],
+  [14, "Last 14 days"],
+  [30, "Last 30 days"],
+  [60, "Last 60 days"],
+  [90, "Last 90 days"],
+  ["this-month", "This month"],
+  ["last-month", "Last month"],
+  ["this-year", "This year"],
+  ["last-year", "Last year"],
+  [-1, "Custom dates"],
+];
+const YEAR_RANGE = /^y:(\d{4})(?:(s)|-(\d{4}))?$/;
+
+// Start and end year of a "y:" range and whether it is a year, a decade or a span; null otherwise
+function yearSpan(range) {
+  const match = typeof range === "string" ? YEAR_RANGE.exec(range) : null;
+  if (!match) return null;
+  const start = Number(match[1]);
+  if (start <= 0) return null;
+  if (match[2]) return start % 10 === 0 ? { start, end: start + 9, kind: "decade" } : null;
+  if (match[3]) return Number(match[3]) > start ? { start, end: Number(match[3]), kind: "span" } : null;
+  return { start, end: start, kind: "year" };
+}
+
+// The range for two clicked years, in either order
+const yearsRange = (a, b) => (a === b ? `y:${a}` : `y:${Math.min(a, b)}-${Math.max(a, b)}`);
+
+// Select values and stored values arrive as text; anything unknown is null
+function parseDateRange(value) {
+  const number = typeof value === "number" ? value : value === "" || value == null ? NaN : Number(value);
+  const range = isNaN(number) ? value : number;
+  if (yearSpan(range)) return range;
+  return DATE_RANGES.some(([key]) => key === range) ? range : null;
+}
+
+const localDay = (date) => [date.getFullYear(), date.getMonth() + 1, date.getDate()].map((part) => String(part).padStart(2, "0")).join("-");
+
+// First and last day, both included; "" leaves that end open
+function dateRangeBounds(range, custom = {}, now = new Date()) {
+  const year = now.getFullYear();
+  const month = now.getMonth();
+  const span = (start, end) => ({ from: localDay(start), to: localDay(end) });
+  const years = yearSpan(range);
+  if (years) return { from: `${String(years.start).padStart(4, "0")}-01-01`, to: `${String(years.end).padStart(4, "0")}-12-31` };
+  if (range === "this-month") return span(new Date(year, month, 1), new Date(year, month + 1, 0));
+  if (range === "last-month") return span(new Date(year, month - 1, 1), new Date(year, month, 0));
+  if (range === "this-year") return span(new Date(year, 0, 1), new Date(year, 11, 31));
+  if (range === "last-year") return span(new Date(year - 1, 0, 1), new Date(year - 1, 11, 31));
+  if (range === -1) return { from: custom.from || "", to: custom.to || "" };
+  if (typeof range === "number" && range > 0) return { from: localDay(new Date(year, month, now.getDate() - range)), to: "" };
+  return { from: "", to: "" };
+}
+
+// Year- and month-only release dates count from their first day
+function releaseDay(date) {
+  const day = String(date || "").split("T")[0];
+  if (/^\d{4}$/.test(day)) return `${day}-01-01`;
+  if (/^\d{4}-\d{2}$/.test(day)) return `${day}-01`;
+  return day;
+}
+
+function inDateRange(date, { from, to }) {
+  if (!from && !to) return true;
+  const day = releaseDay(date);
+  return day !== "" && (!from || day >= from) && (!to || day <= to);
+}
+
+// Years that have releases, newest first
+function releaseYears(dates) {
+  const years = new Set();
+  for (const date of dates) {
+    const year = Number(String(date || "").slice(0, 4));
+    if (year > 0) years.add(year);
+  }
+  return [...years].sort((a, b) => b - a);
+}
+
+// "in the last 30 days", "this month", "in the 2010s", "from 1984 to 2016", "between those dates"
+function dateRangePhrase(range) {
+  const years = yearSpan(range);
+  if (years) return years.kind === "decade" ? `in the ${years.start}s` : years.kind === "span" ? `from ${years.start} to ${years.end}` : `in ${years.start}`;
+  if (range === -1) return "between those dates";
+  if (range === 0) return "in all";
+  if (typeof range === "number") return `in the last ${range} days`;
+  return (DATE_RANGES.find(([key]) => key === range)?.[1] || "").toLowerCase();
+}
+
+// What the picker button says: "All time", "Last 30 days", "2010s", "1984–2016", "2024-03-01 – now"
+function dateRangeTitle(range, custom = {}) {
+  const years = yearSpan(range);
+  if (years) return years.kind === "decade" ? `${years.start}s` : years.kind === "span" ? `${years.start}–${years.end}` : String(years.start);
+  if (range === -1) return custom.from || custom.to ? `${custom.from || "start"} – ${custom.to || "now"}` : "Custom dates";
+  return DATE_RANGES.find(([key]) => key === range)?.[1] || "All time";
+}
+
+const DATE_MODES = [
+  ["all", "All time", "Every release"],
+  ["recent", "Recent", "Last 30 days, this month, last year…"],
+  ["year", "Year or decade", "Ex. \u201c1984\u201d, \u201c2010s\u201d"],
+  ["span", "Year range", "Ex. \u201c1984\u20132016\u201d"],
+  ["dates", "Dates", "Ex. 2024-03-01 to 2024-05-31"],
+];
+
+function dateRangeMode(range) {
+  if (range === 0) return "all";
+  if (range === -1) return "dates";
+  const years = yearSpan(range);
+  if (years) return years.kind === "span" ? "span" : "year";
+  return "recent";
+}
+
+// Decades from this one back to the oldest with releases (at least the 1950s), each with its ten years
+function decadeRows(years, now = new Date()) {
+  const newest = now.getFullYear();
+  const oldest = Math.min(1950, ...years.map((year) => year - (year % 10)));
+  const rows = [];
+  for (let decade = newest - (newest % 10); decade >= oldest; decade -= 10) rows.push({ decade, years: Array.from({ length: 10 }, (_, i) => decade + i) });
+  return rows;
+}
+
+// A button showing the range that opens a panel, which stays open until closed: pick a mode, then a preset, a year or decade, two years, or two dates
+function DateRangePicker({ range, custom, years = [], onRange, onCustom }) {
+  const [open, setOpen] = useState(false);
+  const [mode, setMode] = useState(() => dateRangeMode(range));
+  const [spanStart, setSpanStart] = useState(null);
+  const [hovered, setHovered] = useState(null);
+  const boxRef = useRef(null);
+  const has = useMemo(() => new Set(years), [years]);
+  const rows = useMemo(() => decadeRows(years), [years]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e) => boxRef.current && !boxRef.current.contains(e.target) && setOpen(false);
+    const onKey = (e) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  const toggle = () => {
+    setMode(dateRangeMode(range));
+    setSpanStart(null);
+    setOpen((prev) => !prev);
+  };
+  const pickMode = (next) => {
+    setMode(next);
+    setSpanStart(null);
+    if (next === "all") onRange(0);
+    if (next === "dates") onRange(-1);
+  };
+  const pickYear = (year) => {
+    if (mode === "year") return onRange(`y:${year}`);
+    if (spanStart === null) return setSpanStart(year);
+    setSpanStart(null);
+    onRange(yearsRange(spanStart, year));
+  };
+
+  const picked = yearSpan(range);
+  const lit = (year) => {
+    if (mode === "span" && spanStart !== null) {
+      const other = hovered ?? spanStart;
+      return year >= Math.min(spanStart, other) && year <= Math.max(spanStart, other);
+    }
+    return Boolean(picked) && dateRangeMode(range) === mode && year >= picked.start && year <= picked.end;
+  };
+  const hint =
+    mode === "year"
+      ? "Click a year, or a decade on the left."
+      : spanStart === null
+      ? "Click the first year, then the last."
+      : `From ${spanStart}: click the last year.`;
+  const thisYear = new Date().getFullYear();
+
+  return h(
+    "div",
+    { className: "rl-range", ref: boxRef },
+    h("button", { type: "button", className: "rl-btn rl-range-button", "aria-haspopup": "dialog", "aria-expanded": open, title: "Release date", onClick: toggle }, dateRangeTitle(range, custom), h("span", { "aria-hidden": true }, "\u25BE")),
+    open &&
+      h(
+        "div",
+        { className: "rl-range-panel", role: "dialog", "aria-label": "Release date" },
+        h(
+          "div",
+          { className: "rl-range-modes", role: "radiogroup" },
+          DATE_MODES.map(([key, name, example]) =>
+            h(
+              "button",
+              { key, type: "button", role: "radio", "aria-checked": mode === key, onClick: () => pickMode(key) },
+              h("span", { className: "rl-range-dot" }),
+              h("span", null, h("strong", null, name), h("small", null, example))
+            )
+          )
+        ),
+        mode === "recent" &&
+          h(
+            "div",
+            { className: "rl-range-presets" },
+            DATE_RANGES.filter(([key]) => key !== 0 && key !== -1).map(([key, name]) =>
+              h(Chip, { key, on: range === key, onClick: () => onRange(key) }, name)
+            )
+          ),
+        (mode === "year" || mode === "span") && h("p", { className: "rl-range-hint" }, hint),
+        (mode === "year" || mode === "span") &&
+          h(
+            "div",
+            { className: "rl-range-grid", onMouseLeave: () => setHovered(null) },
+            rows.map(({ decade, years: row }) =>
+              h(
+                "div",
+                { key: decade, className: "rl-range-row" },
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    className: `rl-range-decade${picked?.kind === "decade" && picked.start === decade && mode === "year" ? " on" : ""}`,
+                    disabled: mode !== "year",
+                    onClick: () => onRange(`y:${decade}s`),
+                  },
+                  `${decade}s`
+                ),
+                row.map((year) =>
+                  year > thisYear
+                    ? h("span", { key: year })
+                    : h(
+                        "button",
+                        {
+                          key: year,
+                          type: "button",
+                          title: has.has(year) ? String(year) : `${year}: no releases`,
+                          className: `${has.has(year) ? "" : "none"}${lit(year) ? " on" : ""}`,
+                          onMouseEnter: () => setHovered(year),
+                          onClick: () => pickYear(year),
+                        },
+                        String(year).slice(-2)
+                      )
+                )
+              )
+            )
+          ),
+        mode === "dates" &&
+          h(
+            "div",
+            { className: "rl-range-dates" },
+            h("input", { type: "date", className: "rl-input date", "aria-label": "From", value: custom.from || "", max: custom.to || undefined, onChange: (e) => onCustom({ ...custom, from: e.target.value }) }),
+            "to",
+            h("input", { type: "date", className: "rl-input date", "aria-label": "To", value: custom.to || "", min: custom.from || undefined, onChange: (e) => onCustom({ ...custom, to: e.target.value }) })
+          ),
+        h("div", { className: "rl-range-foot" }, h("button", { type: "button", className: "rl-btn small", onClick: () => setOpen(false) }, "Close"))
+      )
+  );
+}
+// Artists hidden from Discover and Release List, shared through Streaming Library with the TIDAL app and other
+// computers. Changes made while it can't be reached, or on its read-only address, wait here and go out with the next sync.
+const STORAGE_HIDDEN_ARTISTS = "random-library:hidden-artists";
+const STORAGE_HIDDEN_PENDING = "random-library:hidden-pending";
+const MAX_HIDDEN_RELEASES = 200;
+
+// Material Icons (Apache 2.0)
+ICONS.hide =
+  "M12 7c2.76 0 5 2.24 5 5 0 .65-.13 1.26-.36 1.83l2.92 2.92c1.51-1.26 2.7-2.89 3.43-4.75-1.73-4.39-6-7.5-11-7.5-1.4 0-2.74.25-3.98.7l2.16 2.16C10.74 7.13 11.35 7 12 7zM2 4.27l2.28 2.28.46.46C3.08 8.3 1.78 10.02 1 12c1.73 4.39 6 7.5 11 7.5 1.55 0 3.03-.3 4.38-.84l.42.42L19.73 22 21 20.73 3.27 3 2 4.27zM7.53 9.8l1.55 1.55c-.05.21-.08.43-.08.65 0 1.66 1.34 3 3 3 .22 0 .44-.03.65-.08l1.55 1.55c-.67.33-1.41.53-2.2.53-2.76 0-5-2.24-5-5 0-.79.2-1.53.53-2.2zm4.31-.78l3.15 3.15.02-.16c0-1.66-1.34-3-3-3l-.17.01z";
+
+// Normalized album title for fuzzy deduplication & cross-edition saved matching
+function normalizeAlbumTitle(title) {
+  if (!title) return "";
+  return String(title)
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "") // remove accents (e.g. é -> e)
+    .toLowerCase()
+    .replace(/['"’“”`]/g, "") // remove smart quotes & apostrophes
+    // Strip parenthetical/bracketed edition variations (including years/numbers before edition keywords)
+    .replace(/\s*[\(\[\{][^\)\]\}]*(deluxe|expanded|anniversary|remaster|special|bonus|clean|explicit|edition|re-?issue|reissue|mono|stereo|version|cut|box set|collector|live)[^\)\]\}]*[\)\]\}]/gi, "")
+    // Strip trailing dashes with edition descriptions e.g. " - 2017 Remaster", " - Deluxe Edition"
+    .replace(/\s*-\s*.*(deluxe|expanded|anniversary|remaster|special|bonus|clean|explicit|edition|re-?issue|reissue|mono|stereo|version|cut|box set|collector).*/gi, "")
+    // Strip standalone year tag at end like (2017) or [2021]
+    .replace(/\s*[\(\[\{]\d{4}[\)\]\}]/g, "")
+    // Preserve Unicode letters and numbers across languages (e.g. Chinese/Japanese "猫猫", Cyrillic, etc.)
+    .replace(/[^\p{L}\p{N}\s]/gu, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+// A release as the hidden list records it, the same on every service: title without edition words and track count
+const hiddenReleaseKey = (name, trackCount) => `${normalizeAlbumTitle(name) || String(name || "").toLowerCase().trim()}|${Number(trackCount) || 0}`;
+// An artist's key in the hidden list: its URI, or its name when the catalog has none
+const hiddenArtistKey = (uri, name) => uri || "name:" + normalizeAlbumTitle(name);
+
+function readStoredJson(key, fallback) {
+  try {
+    return JSON.parse(Spicetify.LocalStorage.get(key) || "null") ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+const loadHiddenArtists = () => {
+  const list = readStoredJson(STORAGE_HIDDEN_ARTISTS, []);
+  return Array.isArray(list) ? list.filter((a) => a && typeof a.uri === "string") : [];
+};
+const loadHiddenPending = () => {
+  const pending = readStoredJson(STORAGE_HIDDEN_PENDING, {});
+  return { add: Array.isArray(pending.add) ? pending.add : [], remove: Array.isArray(pending.remove) ? pending.remove : [] };
+};
+
+function applyHiddenChanges(list, { add, remove }) {
+  const drop = new Set([...remove, ...add.map((a) => a.uri)]);
+  return [...list.filter((a) => !drop.has(a.uri)), ...add];
+}
+
+function changeHiddenArtists(change) {
+  const pending = loadHiddenPending();
+  const touched = new Set([...change.add.map((a) => a.uri), ...change.remove]);
+  const next = {
+    add: [...pending.add.filter((a) => !touched.has(a.uri)), ...change.add],
+    remove: [...pending.remove.filter((uri) => !touched.has(uri)), ...change.remove],
+  };
+  Spicetify.LocalStorage.set(STORAGE_HIDDEN_PENDING, JSON.stringify(next));
+  const list = applyHiddenChanges(loadHiddenArtists(), change);
+  Spicetify.LocalStorage.set(STORAGE_HIDDEN_ARTISTS, JSON.stringify(list));
+  return list;
+}
+
+// Sends waiting changes, then takes the combined list from Streaming Library; resolves to the list to apply
+async function syncHiddenArtists() {
+  const base = getWebSyncUrl();
+  const pending = loadHiddenPending();
+  if (!base) return loadHiddenArtists();
+  try {
+    let artists = null;
+    if (pending.add.length || pending.remove.length) {
+      const res = await fetch(`${base}/api/hidden`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(pending) }).catch(() => null);
+      if (res?.ok) {
+        artists = (await res.json()).artists;
+        // Keep anything changed while the request was out
+        const now = loadHiddenPending();
+        Spicetify.LocalStorage.set(STORAGE_HIDDEN_PENDING, JSON.stringify(JSON.stringify(now) === JSON.stringify(pending) ? { add: [], remove: [] } : now));
+      }
+    }
+    if (!artists) {
+      const res = await fetch(`${base}/api/sync/hidden`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      artists = (await res.json()).artists;
+    }
+    if (Array.isArray(artists)) Spicetify.LocalStorage.set(STORAGE_HIDDEN_ARTISTS, JSON.stringify(applyHiddenChanges(artists, loadHiddenPending())));
+  } catch (e) {
+    console.warn("[Spicetify Library] hidden artists sync failed:", e);
+  }
+  return loadHiddenArtists();
+}
+
+// Keys of the hidden artists among `releases` ({ key, artist, titles: [[name, trackCount]] }): Spotify artists by URI,
+// another service's by the same name and at least one shared release
+function hiddenArtistKeys(hidden, releases) {
+  const keys = new Set();
+  const foreign = new Map();
+  for (const artist of hidden) {
+    if (artist.uri.startsWith("spotify:artist:")) keys.add(artist.uri);
+    else if (Array.isArray(artist.releases) && artist.releases.length) {
+      const name = normalizeAlbumTitle(artist.name);
+      if (!name) continue;
+      if (!foreign.has(name)) foreign.set(name, []);
+      foreign.get(name).push(new Set(artist.releases));
+    }
+  }
+  if (foreign.size === 0) return keys;
+  for (const release of releases) {
+    if (keys.has(release.key)) continue;
+    const candidates = foreign.get(normalizeAlbumTitle(release.artist));
+    if (!candidates) continue;
+    const titles = release.titles.map(([name, trackCount]) => hiddenReleaseKey(name, trackCount));
+    if (candidates.some((set) => titles.some((title) => set.has(title)))) keys.add(release.key);
+  }
+  return keys;
+}
+
+// The hidden list, pulled from Streaming Library whenever `active` turns on
+function useHiddenArtists(active) {
+  const [hiddenArtists, setHiddenArtists] = useState(loadHiddenArtists);
+  useEffect(() => {
+    if (!active) return;
+    let cancelled = false;
+    syncHiddenArtists().then((list) => !cancelled && setHiddenArtists(list));
+    return () => {
+      cancelled = true;
+    };
+  }, [active]);
+  const changeHidden = useCallback((change) => {
+    setHiddenArtists(changeHiddenArtists(change));
+    syncHiddenArtists().then(setHiddenArtists);
+  }, []);
+  return { hiddenArtists, changeHidden };
+}
+
+// Toggles showing hidden artists' releases; the count is how many are left out
+function HiddenChip({ on, count, onToggle }) {
+  return h(
+    Chip,
+    { on, onClick: onToggle, title: on ? "Leave out hidden artists" : "Show releases by hidden artists" },
+    h(Icon, { name: "hide", size: 12 }),
+    "Hidden",
+    h("span", { className: "rl-count" }, count)
+  );
+}
+// The Hidden section of both apps' Settings: every hidden artist, with a button to show them again
+function hiddenSettingsSection(hiddenArtists, onRestore) {
+  return {
+    id: "hidden",
+    name: `Hidden (${hiddenArtists.length})`,
+    content: [
+      h(
+        "p",
+        { key: "hint", className: "rl-hint" },
+        "Artists left out of Discover and Release List; the Hidden button on either shows them for a while. Random Library and Release List share this list, and Streaming Library shares it with TIDAL."
+      ),
+      hiddenArtists.length === 0
+        ? h("p", { key: "none", className: "rl-hint" }, "No hidden artists. Hide one with the eye button on a cover in Random Library's Discover.")
+        : h(
+            "ul",
+            { key: "list", className: "rl-hidden-list" },
+            [...hiddenArtists]
+              .sort((a, b) => (a.name || "").localeCompare(b.name || "", undefined, { sensitivity: "base" }))
+              .map((artist) =>
+                h(
+                  "li",
+                  { key: artist.uri },
+                  h("span", { className: "rl-hidden-name" }, artist.name || artist.uri, !artist.uri.startsWith("spotify:artist:") && h("small", null, " · TIDAL")),
+                  h("button", { type: "button", className: "rl-btn", onClick: () => onRestore(artist.uri) }, "+ Restore")
+                )
+              )
+          ),
+    ],
+  };
+}
 // ---------------------------------------------------------------------------
 // End of the shared design
 // ---------------------------------------------------------------------------
@@ -723,7 +1192,7 @@ async function clearCachedCatalog() {
   cachedSearchQuery = null;
   cachedOnlySaved = null;
   cachedActiveTypes = null;
-  cachedDateRangeDays = null;
+  cachedDateRange = null;
   cachedCustomStartDate = null;
   cachedCustomEndDate = null;
   cachedSortOrder = null;
@@ -849,7 +1318,12 @@ const STORAGE_KEYS = {
   CUSTOM_END_DATE: "release-list:custom-end-date",
   SORT_ORDER: "release-list:sort-order",
   UPCOMING_COLLAPSED: "release-list:upcoming-collapsed",
+  SHOW_HIDDEN: "release-list:show-hidden",
 };
+
+// Releases list one artist, so the hidden list matches them by that artist and the release itself
+const releaseArtistKey = (r) => hiddenArtistKey(r.artist?.uri, r.artist?.name);
+const describeRelease = (r) => ({ key: releaseArtistKey(r), artist: r.artist?.name || "", titles: [[r.title, r.trackCount]] });
 
 const DAY_MS = 86400000;
 const INITIAL_BATCH_SIZE = 40;
@@ -861,7 +1335,6 @@ const isReleaseType = (t) => RELEASE_TYPES.includes(t);
 // Spotify files EPs under singles; a "single" with this many tracks is treated as an EP
 const EP_MIN_TRACKS = 4;
 
-const RANGES = [[7, "7 days"], [14, "14 days"], [30, "30 days"], [60, "60 days"], [90, "90 days"], [0, "All time"]];
 const TYPE_PLURALS = { album: "Albums", ep: "EPs", single: "Singles" };
 
 const TYPE_ORDER_INDEX = {
@@ -1419,7 +1892,7 @@ function createSearchMatcher(rawQuery) {
 let cachedSearchQuery = null;
 let cachedOnlySaved = null;
 let cachedActiveTypes = null;
-let cachedDateRangeDays = null;
+let cachedDateRange = null;
 let cachedCustomStartDate = null;
 let cachedCustomEndDate = null;
 let cachedSortOrder = null;
@@ -1570,6 +2043,19 @@ function ReleaseListApp() {
 
   const [savedAlbumUris, setSavedAlbumUris] = useState(() => inMemorySavedUris || new Set());
 
+  // Artists hidden in Random Library, left out unless the Hidden button is on
+  const { hiddenArtists, changeHidden } = useHiddenArtists(true);
+  const restoreArtist = useCallback((uri) => changeHidden({ add: [], remove: [uri] }), [changeHidden]);
+  const [showHidden, setShowHidden] = useState(() => Spicetify.LocalStorage.get(STORAGE_KEYS.SHOW_HIDDEN) === "true");
+  const toggleShowHidden = useCallback(
+    () =>
+      setShowHidden((prev) => {
+        Spicetify.LocalStorage.set(STORAGE_KEYS.SHOW_HIDDEN, String(!prev));
+        return !prev;
+      }),
+    []
+  );
+
   const [activeTypes, setActiveTypes] = useState(() => {
     if (cachedActiveTypes !== null && Array.isArray(cachedActiveTypes) && cachedActiveTypes.length > 0) {
       return cachedActiveTypes;
@@ -1594,18 +2080,16 @@ function ReleaseListApp() {
     return fallback;
   });
 
-  const [dateRangeDays, setDateRangeDays] = useState(() => {
-    if (cachedDateRangeDays !== null) return cachedDateRangeDays;
+  const [dateRange, setDateRange] = useState(() => {
+    if (cachedDateRange !== null) return cachedDateRange;
     const stored = getSessionItem(STORAGE_KEYS.DATE_RANGE, "");
-    if (stored !== "") {
-      const parsed = Number(stored);
-      if (!isNaN(parsed)) {
-        cachedDateRangeDays = parsed;
-        return parsed;
-      }
+    const parsed = parseDateRange(stored);
+    if (parsed !== null) {
+      cachedDateRange = parsed;
+      return parsed;
     }
-    const fallback = settings.defaultRange ?? 30;
-    cachedDateRangeDays = fallback;
+    const fallback = parseDateRange(settings.defaultRange) ?? 30;
+    cachedDateRange = fallback;
     return fallback;
   });
 
@@ -1652,9 +2136,9 @@ function ReleaseListApp() {
   }, [activeTypes]);
 
   useEffect(() => {
-    cachedDateRangeDays = dateRangeDays;
-    setSessionItem(STORAGE_KEYS.DATE_RANGE, String(dateRangeDays));
-  }, [dateRangeDays]);
+    cachedDateRange = dateRange;
+    setSessionItem(STORAGE_KEYS.DATE_RANGE, String(dateRange));
+  }, [dateRange]);
 
   useEffect(() => {
     cachedCustomStartDate = customStartDate;
@@ -2099,7 +2583,7 @@ function ReleaseListApp() {
     setVisibleCount(INITIAL_BATCH_SIZE);
     cachedVisibleCount = INITIAL_BATCH_SIZE;
     cachedScrollTop = 0;
-  }, [debouncedSearchQuery, activeTypes, onlySaved, dateRangeDays, customStartDate, customEndDate, sortOrder]);
+  }, [debouncedSearchQuery, activeTypes, onlySaved, dateRange, customStartDate, customEndDate, sortOrder]);
 
   // Load saved album URIs on startup (cached first, then sync from LibraryAPI)
   useEffect(() => {
@@ -2176,37 +2660,40 @@ function ReleaseListApp() {
     }
   }, []);
 
-  const customBounds = useMemo(
-    () => ({
-      start: customStartDate ? parseReleaseDate(customStartDate).time - 12 * 3600 * 1000 : -Infinity,
-      end: customEndDate ? parseReleaseDate(customEndDate).time + 12 * 3600 * 1000 : Infinity,
-    }),
-    [customStartDate, customEndDate]
-  );
-
-  const rangeMatches = useCallback(
-    (release, days, now = Date.now()) => {
-      if (days > 0) return release.time >= now - days * DAY_MS;
-      if (days === 0) return true;
-      return release.time >= customBounds.start && release.time <= customBounds.end;
+  // Release times are local midday, so each bound takes in its whole day
+  const rangeMatcher = useCallback(
+    (range, now = new Date()) => {
+      const { from, to } = dateRangeBounds(range, { from: customStartDate, to: customEndDate }, now);
+      const start = from ? new Date(`${from}T00:00:00`).getTime() : -Infinity;
+      const end = to ? new Date(`${to}T23:59:59.999`).getTime() : Infinity;
+      return (release) => release.time >= start && release.time <= end;
     },
-    [customBounds]
+    [customStartDate, customEndDate]
   );
 
   // Releases that match the search and library filters, in any range and of any type
   const activeSavedUris = onlySaved ? savedAlbumUris : null;
-  const searchedReleases = useMemo(() => {
+  const hiddenKeys = useMemo(
+    () => (hiddenArtists.length ? hiddenArtistKeys(hiddenArtists, [...releases, ...preReleases].map(describeRelease)) : new Set()),
+    [hiddenArtists, releases, preReleases]
+  );
+  const isHidden = useCallback((r) => hiddenKeys.has(releaseArtistKey(r)), [hiddenKeys]);
+  const searchedAll = useMemo(() => {
     const matches = createSearchMatcher(debouncedSearchQuery);
     const searching = debouncedSearchQuery.trim() !== "";
     return releases.filter(
       (r) => isReleaseType(r.type) && (!activeSavedUris || activeSavedUris.has(r.uri)) && (!searching || matches(r.title) || matches(r.artist?.name))
     );
   }, [releases, activeSavedUris, debouncedSearchQuery]);
+  const searchedReleases = useMemo(() => (showHidden ? searchedAll : searchedAll.filter((r) => !isHidden(r))), [searchedAll, showHidden, isHidden]);
+  const hiddenCount = useMemo(() => {
+    if (hiddenKeys.size === 0) return 0;
+    const inRange = rangeMatcher(dateRange);
+    return searchedAll.filter((r) => isHidden(r) && activeTypes.includes(r.type) && inRange(r)).length;
+  }, [searchedAll, hiddenKeys, isHidden, rangeMatcher, dateRange, activeTypes]);
 
-  const rangedReleases = useMemo(() => {
-    const now = Date.now();
-    return searchedReleases.filter((r) => rangeMatches(r, dateRangeDays, now));
-  }, [searchedReleases, rangeMatches, dateRangeDays]);
+  const releaseYearList = useMemo(() => releaseYears(releases.map((r) => (r.time ? new Date(r.time).getFullYear() : ""))), [releases]);
+  const rangedReleases = useMemo(() => searchedReleases.filter(rangeMatcher(dateRange)), [searchedReleases, rangeMatcher, dateRange]);
 
   const typeCounts = useMemo(() => {
     const counts = { album: 0, ep: 0, single: 0 };
@@ -2227,10 +2714,10 @@ function ReleaseListApp() {
     const tomorrowStart = new Date().setHours(24, 0, 0, 0);
     const searchMatcher = createSearchMatcher(debouncedSearchQuery);
     return preReleases
-      .filter((r) => (!r.time || r.time >= tomorrowStart) && !releasedUris.has(r.uri))
+      .filter((r) => (!r.time || r.time >= tomorrowStart) && !releasedUris.has(r.uri) && (showHidden || !isHidden(r)))
       .filter((r) => !debouncedSearchQuery.trim() || searchMatcher(r.title) || searchMatcher(r.artist?.name))
       .sort((a, b) => (a.time || Infinity) - (b.time || Infinity));
-  }, [preReleases, releasedUris, onlySaved, debouncedSearchQuery]);
+  }, [preReleases, releasedUris, onlySaved, debouncedSearchQuery, showHidden, isHidden]);
 
   const visibleItemCount = Math.min(visibleCount, filteredReleases.length);
 
@@ -2324,10 +2811,10 @@ function ReleaseListApp() {
     return result;
   }, [allFeedSections, visibleItemCount]);
 
-  const setRange = (days) => {
-    setDateRangeDays(days);
-    // A custom range isn't a starting point for next time or for the web app
-    if (days >= 0) updateSettings({ defaultRange: days });
+  const setRange = (range) => {
+    setDateRange(range);
+    // Only day counts are a starting point for next time and for the web app; calendar periods and custom dates last the session
+    if (typeof range === "number" && range >= 0) updateSettings({ defaultRange: range });
   };
   const setSort = (order) => {
     setSortOrder(order);
@@ -2363,15 +2850,21 @@ function ReleaseListApp() {
     if (releases.length === 0) return h(EmptyState, { text: "No releases yet.", action: "Refresh", onAction: handleRefresh });
     const typed = searchedReleases.filter((r) => activeTypes.includes(r.type));
     if (typed.length === 0) return h(EmptyState, { text: "No releases match your filters.", action: "Clear filters", onAction: clearFilters });
-    const now = Date.now();
-    const current = dateRangeDays > 0 ? dateRangeDays : Infinity;
-    const wider = RANGES.find(([days]) => days > current && typed.some((r) => rangeMatches(r, days, now)));
-    const [days, name] = wider || [0, "all time"];
-    const count = typed.filter((r) => rangeMatches(r, days, now)).length;
+    const now = new Date();
+    const current = dateRangeBounds(dateRange, { from: customStartDate, to: customEndDate }, now);
+    // Day counts that reach further back than the current range, smallest first, then all time
+    const wider = DATE_RANGES.map(([range]) => range)
+      .filter((range) => typeof range === "number" && range > 0)
+      .find((range) => {
+        const { from } = dateRangeBounds(range, {}, now);
+        return current.from !== "" && from < current.from && typed.some(rangeMatcher(range, now));
+      });
+    const next = wider ?? 0;
+    const count = typed.filter(rangeMatcher(next, now)).length;
     return h(EmptyState, {
-      text: `No releases ${dateRangeDays > 0 ? `in the last ${dateRangeDays} days` : "between those dates"}. ${count} ${days > 0 ? `in the last ${days}` : "in all"}.`,
-      action: `Show ${name.toLowerCase()}`,
-      onAction: () => setRange(days),
+      text: `No releases ${dateRangePhrase(dateRange)}. ${count} ${dateRangePhrase(next)}.`,
+      action: `Show ${DATE_RANGES.find(([range]) => range === next)[1].toLowerCase()}`,
+      onAction: () => setRange(next),
     });
   };
 
@@ -2402,23 +2895,20 @@ function ReleaseListApp() {
       "div",
       { className: "rl-row rl-filters" },
       h(SearchBox, { value: searchQuery, onChange: setSearchQuery, placeholder: "Search releases or artists…" }),
-      h(Select, {
-        value: dateRangeDays,
-        label: "Range",
-        onChange: (value) => setRange(Number(value)),
-        options: [...RANGES.map(([days, name]) => [days, days > 0 ? `Last ${name}` : name]), [-1, "Custom dates"]],
+      h(DateRangePicker, {
+        range: dateRange,
+        custom: { from: customStartDate, to: customEndDate },
+        years: releaseYearList,
+        onRange: setRange,
+        onCustom: ({ from, to }) => {
+          setCustomStartDate(from);
+          setCustomEndDate(to);
+        },
       }),
-      dateRangeDays === -1 &&
-        h(
-          "div",
-          { className: "rl-row", style: { gap: 6 } },
-          h("input", { type: "date", className: "rl-input date", "aria-label": "From", value: customStartDate, onChange: (e) => setCustomStartDate(e.target.value) }),
-          "to",
-          h("input", { type: "date", className: "rl-input date", "aria-label": "To", value: customEndDate, onChange: (e) => setCustomEndDate(e.target.value) })
-        ),
       h(Select, { value: sortOrder, label: "Sort", onChange: setSort, options: [["newest", "Newest first"], ["oldest", "Oldest first"]] }),
       h(Segments, { options: RELEASE_TYPES.map((type) => [type, TYPE_PLURALS[type], typeCounts[type]]), isOn: (type) => activeTypes.includes(type), onToggle: toggleTypeFilter }),
-      h(Chip, { on: onlySaved, onClick: () => setOnlySaved((prev) => !prev), title: "Show only releases in Your Library" }, h(Icon, { name: "check", size: 12 }), "In Library")
+      h(Chip, { on: onlySaved, onClick: () => setOnlySaved((prev) => !prev), title: "Show only releases in Your Library" }, h(Icon, { name: "check", size: 12 }), "In Library"),
+      hiddenArtists.length > 0 && h(HiddenChip, { on: showHidden, count: hiddenCount, onToggle: toggleShowHidden })
     ),
 
     firstLoad && h(SkeletonGrid),
@@ -2488,6 +2978,7 @@ function ReleaseListApp() {
         sections: [
           { id: "feed", name: "Feed", content: renderFeedSettings() },
           { id: "colors", name: "Colors", content: renderColorSettings() },
+          hiddenSettingsSection(hiddenArtists, restoreArtist),
           { id: "web", name: "Web Sync", content: renderWebSettings() },
           { id: "sync", name: "Sync", content: renderSyncSettings() },
           { id: "storage", name: "Storage", content: renderStorageSettings() },
