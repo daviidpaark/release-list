@@ -104,8 +104,7 @@ const SHARED_STYLE = `
   .rl-range-row button:hover:not(:disabled) { background: var(--rl-tint-strong); }
   .rl-range-row button.none { color: var(--rl-sub); opacity: 0.45; }
   .rl-range-row button.on, .rl-range-row button.on:hover { background: var(--rl-text); color: var(--spice-main, #121212); opacity: 1; }
-  .rl-range-decade { color: var(--rl-sub) !important; font-weight: 700; }
-  .rl-range-decade:disabled { cursor: default; }
+  .rl-range-decade:not(.on) { color: var(--rl-sub) !important; font-weight: 700; }
   .rl-range-foot { display: flex; justify-content: center; padding: 12px; }
 
   .rl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 20px; }
@@ -599,6 +598,12 @@ function yearSpan(range) {
 // The range for two clicked years, in either order
 const yearsRange = (a, b) => (a === b ? `y:${a}` : `y:${Math.min(a, b)}-${Math.max(a, b)}`);
 
+// A clicked year or decade on the picker grid, both clicked blocks and everything between, and its name ("1984", "1980s")
+const yearBlock = (year) => ({ start: year, end: year });
+const decadeBlock = (decade) => ({ start: decade, end: decade + 9 });
+const joinBlocks = (a, b) => ({ start: Math.min(a.start, b.start), end: Math.max(a.end, b.end) });
+const blockName = ({ start, end }) => (start === end ? String(start) : `${start}s`);
+
 // Select values and stored values arrive as text; anything unknown is null
 function parseDateRange(value) {
   const number = typeof value === "number" ? value : value === "" || value == null ? NaN : Number(value);
@@ -725,28 +730,25 @@ function DateRangePicker({ range, custom, years = [], onRange, onCustom }) {
     if (next === "all") onRange(0);
     if (next === "dates") onRange(-1);
   };
-  const pickYear = (year) => {
-    if (mode === "year") return onRange(`y:${year}`);
-    if (spanStart === null) return setSpanStart(year);
+  const pick = (block, single) => {
+    if (mode === "year") return onRange(single);
+    if (spanStart === null) return setSpanStart(block);
     setSpanStart(null);
-    onRange(yearsRange(spanStart, year));
+    const { start, end } = joinBlocks(spanStart, block);
+    onRange(yearsRange(start, end));
   };
 
   const picked = yearSpan(range);
-  const lit = (year) => {
-    if (mode === "span" && spanStart !== null) {
-      const other = hovered ?? spanStart;
-      return year >= Math.min(spanStart, other) && year <= Math.max(spanStart, other);
-    }
-    return Boolean(picked) && dateRangeMode(range) === mode && year >= picked.start && year <= picked.end;
-  };
+  const shown = mode === "span" && spanStart !== null ? joinBlocks(spanStart, hovered ?? spanStart) : picked && dateRangeMode(range) === mode ? picked : null;
+  const thisYear = new Date().getFullYear();
+  const lit = (year) => Boolean(shown) && year >= shown.start && year <= shown.end;
+  const decadeLit = (decade) => Boolean(shown) && decade >= shown.start && Math.min(decade + 9, thisYear) <= shown.end;
   const hint =
     mode === "year"
       ? "Click a year, or a decade on the left."
       : spanStart === null
-      ? "Click the first year, then the last."
-      : `From ${spanStart}: click the last year.`;
-  const thisYear = new Date().getFullYear();
+      ? "Click the first year or decade, then the last."
+      : `From ${blockName(spanStart)}: click the last year or decade.`;
 
   return h(
     "div",
@@ -789,9 +791,9 @@ function DateRangePicker({ range, custom, years = [], onRange, onCustom }) {
                   "button",
                   {
                     type: "button",
-                    className: `rl-range-decade${picked?.kind === "decade" && picked.start === decade && mode === "year" ? " on" : ""}`,
-                    disabled: mode !== "year",
-                    onClick: () => onRange(`y:${decade}s`),
+                    className: `rl-range-decade${decadeLit(decade) ? " on" : ""}`,
+                    onMouseEnter: () => setHovered(decadeBlock(decade)),
+                    onClick: () => pick(decadeBlock(decade), `y:${decade}s`),
                   },
                   `${decade}s`
                 ),
@@ -805,8 +807,8 @@ function DateRangePicker({ range, custom, years = [], onRange, onCustom }) {
                           type: "button",
                           title: has.has(year) ? String(year) : `${year}: no releases`,
                           className: `${has.has(year) ? "" : "none"}${lit(year) ? " on" : ""}`,
-                          onMouseEnter: () => setHovered(year),
-                          onClick: () => pickYear(year),
+                          onMouseEnter: () => setHovered(yearBlock(year)),
+                          onClick: () => pick(yearBlock(year), `y:${year}`),
                         },
                         String(year).slice(-2)
                       )
