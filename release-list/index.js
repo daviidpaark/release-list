@@ -1440,9 +1440,11 @@ async function pushReleasesToWeb(releases, settings, notify = false) {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     // Remember the server's copy is this device's own, so it is not loaded back
     const { syncedAt } = await res.json().catch(() => ({}));
-    if (catalog && Date.parse(syncedAt) > 0) {
-      catalog.serverSyncedAt = Date.parse(syncedAt);
-      saveCachedCatalog(catalog).catch(() => {});
+    // A sync may have replaced the catalog during the push, so mark the current one
+    const current = inMemoryCatalog;
+    if (current && Date.parse(syncedAt) > 0) {
+      current.serverSyncedAt = Math.max(current.serverSyncedAt || 0, Date.parse(syncedAt));
+      saveCachedCatalog(current).catch(() => {});
     }
     if (notify) Spicetify.showNotification?.(`Synced ${items.length} releases to the web.`);
   } catch (err) {
@@ -1501,6 +1503,7 @@ async function pullCatalogFromWeb(canApply = () => true) {
       items: snapshot.items.map((r) => fromWeb(r)).sort((a, b) => b.time - a.time),
       preReleases: (sync.preReleases || []).map((r) => fromWeb(r, { preRelease: true })),
       preReleaseCheckedAt: sync.preReleaseCheckedAt || 0,
+      preReleaseChecks: local?.preReleaseChecks,
     };
     if (!canApply()) return null;
     await saveCachedCatalog(catalog);
@@ -1709,6 +1712,26 @@ async function fetchDiscographyPage(artistUri, offset) {
 
 // Upcoming (pre-save) releases are only on the artist overview, at most one per artist
 const PRE_RELEASE_CHECK_DAYS = 1;
+// The check takes one slow request per artist, so each day covers a seventh of them
+const PRE_RELEASE_SPREAD_DAYS = 7;
+
+// When each artist was last checked; a catalog saved without these times had everyone checked at once
+function preReleaseCheckTimes(artists, catalog) {
+  const saved = catalog?.preReleaseChecks;
+  const fallback = catalog?.preReleaseCheckedAt || 0;
+  return Object.fromEntries(artists.map((a) => [a.uri, saved ? saved[a.uri] || 0 : fallback]));
+}
+
+// Artists to check now: the longest unchecked seventh, plus those with a known upcoming release,
+// whose date can change. Everyone on a full sync or when no check has run yet.
+function preReleaseCheckBatch(artists, catalog, full) {
+  if (full || !catalog?.preReleaseCheckedAt) return artists;
+  const times = preReleaseCheckTimes(artists, catalog);
+  const upcoming = new Set((catalog.preReleases || []).map((r) => r.artist?.uri));
+  const known = artists.filter((a) => upcoming.has(a.uri));
+  const oldest = artists.filter((a) => !upcoming.has(a.uri)).sort((a, b) => times[a.uri] - times[b.uri]);
+  return [...known, ...oldest.slice(0, Math.ceil(artists.length / PRE_RELEASE_SPREAD_DAYS))];
+}
 
 function largestCover(coverArt) {
   return coverArt?.sources?.reduce((max, src) => (src.width > max.width ? src : max), { width: 0, url: "" })?.url || "";
@@ -2440,58 +2463,8 @@ function ReleaseListApp() {
         return;
       }
 
-      const discographyPauses = rateLimitPauses;
-
-      // Upcoming releases: one overview request per artist, at most once a day
       const followedUris = new Set(artists.map((a) => a.uri));
-      let preReleases = (inMemoryCatalog?.preReleases || []).filter((r) => followedUris.has(r.artist?.uri));
-      let preReleaseCheckedAt = inMemoryCatalog?.preReleaseCheckedAt || 0;
-      let preReleaseStats = inMemoryCatalog?.lastSync?.preRelease || null;
-      if (full || Date.now() - preReleaseCheckedAt >= PRE_RELEASE_CHECK_DAYS * DAY_MS - 2 * 3600000) {
-        const preStartedAt = Date.now();
-        const pausesBefore = rateLimitPauses;
-        const preStats = { requests: 0, found: 0, fieldSeen: 0, failed: 0, failReasons: [], sample: "" };
-        const preFailures = new Map();
-        reportProgress({ current: 0, total: artists.length, phase: "Checking upcoming releases" });
-        const preResults = await runConcurrentPool(
-          artists,
-          3,
-          async (artist) => {
-            const result = await fetchArtistPreRelease(artist);
-            if (result.error) {
-              preStats.failed++;
-              const failure = preFailures.get(result.error) || { reason: result.error, count: 0, sample: "" };
-              failure.count++;
-              if (failure.count <= 6) failure.sample += (failure.sample ? ", " : "") + artist.name;
-              preFailures.set(result.error, failure);
-              return null;
-            }
-            preStats.requests++;
-            if (result.fieldSeen) preStats.fieldSeen++;
-            if (result.raw && !preStats.sample) preStats.sample = result.raw;
-            if (result.release) preStats.found++;
-            return result.release;
-          },
-          (done, total) => reportProgress({ current: done, total, phase: "Checking upcoming releases" }),
-          80,
-          () => abortSyncRef.current
-        );
-        if (abortSyncRef.current) {
-          console.log("[ReleaseList] Sync was cancelled or unmounted.");
-          return;
-        }
-        preStats.rateLimitPauses = rateLimitPauses - pausesBefore;
-        preStats.seconds = Math.round((Date.now() - preStartedAt) / 1000);
-        preStats.failReasons = [...preFailures.values()].sort((a, b) => b.count - a.count).slice(0, 3);
-        preReleaseStats = preStats;
-        // A run cut short by rate limits keeps the old list and tries again on the next sync
-        if (preStats.failed < artists.length / 2) {
-          const byUri = new Map();
-          preResults.filter(Boolean).forEach((r) => byUri.set(r.uri, r));
-          preReleases = [...byUri.values()];
-          preReleaseCheckedAt = Date.now();
-        }
-      }
+      const preReleases = (inMemoryCatalog?.preReleases || []).filter((r) => followedUris.has(r.artist?.uri));
 
       const flattened = discographyArrays.filter(Boolean).flat();
 
@@ -2518,15 +2491,16 @@ function ReleaseListApp() {
         artistTotals,
         lastSync: {
           ...stats,
-          rateLimitPauses: discographyPauses,
-          preRelease: preReleaseStats,
+          rateLimitPauses,
+          preRelease: inMemoryCatalog?.lastSync?.preRelease || null,
           seconds: Math.round((now - startedAt) / 1000),
           full: full || Object.keys(previousTotals).length === 0,
           failReasons: [...failures.values()].sort((a, b) => b.count - a.count).slice(0, 3),
         },
         items: allUnique,
         preReleases,
-        preReleaseCheckedAt,
+        preReleaseCheckedAt: inMemoryCatalog?.preReleaseCheckedAt || 0,
+        preReleaseChecks: inMemoryCatalog?.preReleaseChecks,
       };
 
       await saveCachedCatalog(catalogObj);
@@ -2547,12 +2521,81 @@ function ReleaseListApp() {
           ? `${added.length} new ${added.length === 1 ? "release" : "releases"} from ${addedArtists} ${addedArtists === 1 ? "artist" : "artists"}.`
           : "No new releases.";
       Spicetify.showNotification(summary + (stats.failed ? ` ${stats.failed} ${stats.failed === 1 ? "artist" : "artists"} couldn't be checked.` : ""));
+
+      // The new releases are already saved and shown, so leaving the page now only skips this check
+      if (full || now - catalogObj.preReleaseCheckedAt >= PRE_RELEASE_CHECK_DAYS * DAY_MS - 2 * 3600000) {
+        await checkPreReleases(artists, full, reportProgress);
+      }
     } catch (err) {
       console.error("[ReleaseList] Catalog refresh error:", err);
       Spicetify.showNotification("Error syncing releases. Check console.", true);
     } finally {
       isSyncingRef.current = false;
       setLoading(false);
+    }
+  };
+
+  const checkPreReleases = async (artists, full, reportProgress) => {
+    const batch = preReleaseCheckBatch(artists, inMemoryCatalog, full);
+    const checkTimes = preReleaseCheckTimes(artists, inMemoryCatalog);
+    const startedAt = Date.now();
+    const stats = { requests: 0, found: 0, fieldSeen: 0, failed: 0, failReasons: [], sample: "" };
+    const failures = new Map();
+    const checked = new Map(); // artist URI -> upcoming release or null
+    rateLimitPauses = 0;
+    const phase = "Checking upcoming releases";
+    reportProgress({ current: 0, total: batch.length, phase });
+    await runConcurrentPool(
+      batch,
+      3,
+      async (artist) => {
+        const result = await fetchArtistPreRelease(artist);
+        if (result.error) {
+          stats.failed++;
+          const failure = failures.get(result.error) || { reason: result.error, count: 0, sample: "" };
+          failure.count++;
+          if (failure.count <= 6) failure.sample += (failure.sample ? ", " : "") + artist.name;
+          failures.set(result.error, failure);
+          return;
+        }
+        stats.requests++;
+        if (result.fieldSeen) stats.fieldSeen++;
+        if (result.raw && !stats.sample) stats.sample = result.raw;
+        if (result.release) stats.found++;
+        checked.set(artist.uri, result.release);
+        checkTimes[artist.uri] = Date.now();
+      },
+      (done, total) => reportProgress({ current: done, total, phase }),
+      80,
+      () => abortSyncRef.current
+    );
+    if (abortSyncRef.current || !inMemoryCatalog) return;
+
+    stats.rateLimitPauses = rateLimitPauses;
+    stats.seconds = Math.round((Date.now() - startedAt) / 1000);
+    stats.failReasons = [...failures.values()].sort((a, b) => b.count - a.count).slice(0, 3);
+
+    // Artists that weren't checked, or failed, keep the upcoming release already known
+    const previous = inMemoryCatalog.preReleases || [];
+    const byUri = new Map(previous.filter((r) => !checked.has(r.artist?.uri)).map((r) => [r.uri, r]));
+    checked.forEach((r) => r && byUri.set(r.uri, r));
+    const preReleases = [...byUri.values()];
+    const signature = (list) => list.map((r) => [r.uri, r.title, r.dateStr, r.imageURL].join("|")).sort().join("\n");
+    const changed = signature(preReleases) !== signature(previous);
+
+    const catalog = {
+      ...inMemoryCatalog,
+      lastSync: { ...inMemoryCatalog.lastSync, preRelease: stats },
+      preReleases,
+      preReleaseChecks: checkTimes,
+      // A run cut short by rate limits tries again on the next sync
+      preReleaseCheckedAt: stats.failed < batch.length / 2 ? Date.now() : inMemoryCatalog.preReleaseCheckedAt,
+    };
+    await saveCachedCatalog(catalog);
+    setCacheMeta((prev) => ({ ...prev, lastSync: catalog.lastSync }));
+    if (changed) {
+      setPreReleases(preReleases);
+      pushReleasesToWeb(catalog.items, settings);
     }
   };
 
@@ -3134,7 +3177,7 @@ function ReleaseListApp() {
             h(
               "div",
               null,
-              `Upcoming check (daily): ${upcoming.seconds}s, ${upcoming.requests} requests, ${upcoming.found} upcoming, ${upcoming.failed} failed, ` +
+              `Upcoming check (a seventh of artists a day): ${upcoming.seconds}s, ${upcoming.requests} requests, ${upcoming.found} upcoming, ${upcoming.failed} failed, ` +
                 `${upcoming.rateLimitPauses} rate-limit pauses, field present on ${upcoming.fieldSeen} artists`
             ),
           failures(upcoming?.failReasons),

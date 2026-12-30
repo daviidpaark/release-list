@@ -33,7 +33,7 @@ Companion to [Random Library](https://github.com/daviidpaark/random-library); bo
 - New releases are fetched only when you press **Refresh** or trigger a resync from Settings. A line under the header shows the progress, and a message at the end says how many releases are new.
 - **Refresh** sends one request per followed artist and only pages a full discography when that artist's release count has changed. **Full resync** pages every discography again.
 - Releases from artists you no longer follow are removed on the next sync.
-- The first **Refresh** each day (and every full resync) also checks each followed artist for an upcoming (pre-save) release. These show in a collapsible **Coming Soon** section above the feed; clicking one opens Spotify's countdown page, where you can pre-save it.
+- After showing new releases, the first **Refresh** each day also checks a seventh of the followed artists for upcoming (pre-save) releases, so a new one can take about a week of daily refreshes to appear. The first sync and every full resync check everyone. These show in a collapsible **Coming Soon** section above the feed; clicking one opens Spotify's countdown page, where you can pre-save it.
 - Sync runs with at most **3 concurrent requests** and an **80ms delay** between requests to avoid HTTP `429 Too Many Requests` errors.
 - When Spotify does answer `429`, every worker pauses (5s, then 15s, then 30s) and the request is retried, so no artist is skipped.
 - Limit scan depth to *90 Days*, *180 Days*, *365 Days*, or *All Time* to avoid pulling entire discographies.
