@@ -84,5 +84,10 @@ if ($config -match "(?m)^(custom_apps\s*=\s*)(.*)$") {
 
 # ── 5. Apply ─────────────────────────────────────────────────────────────────
 Write-Host "`nApplying spicetify..." -ForegroundColor Cyan
+# spicetify apply force-kills a running Spotify and reopens it at once, which can wipe its saved settings
+Get-Process Spotify -ErrorAction Ignore | Where-Object { $_.MainWindowHandle -ne 0 } | ForEach-Object { $null = $_.CloseMainWindow() }
+Wait-Process Spotify -Timeout 10 -ErrorAction Ignore
+Stop-Process -Name Spotify -Force -ErrorAction Ignore
+Wait-Process Spotify -Timeout 10 -ErrorAction Ignore
 spicetify apply
-Write-Host "`nDone! Restart Spotify if it's already open." -ForegroundColor Green
+Write-Host "`nDone!" -ForegroundColor Green
